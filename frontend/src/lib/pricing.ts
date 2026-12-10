@@ -464,7 +464,7 @@ export function analyzeRatio(
 // Dado um custo e uma proporção alvo (líquido / custo), sugere o preço de venda.
 
 function roundUpCents(value: number): number {
-  return Math.ceil(value * 100) / 100;
+  return Math.ceil(value * 100 - 1e-9) / 100;
 }
 
 export function suggestShopeePrice(
