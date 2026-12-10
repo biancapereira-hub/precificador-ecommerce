@@ -4,6 +4,7 @@ import {
   formatPercent,
   suggestTikTokPrice,
   tiktokResult,
+  TIKTOK_SFP_CAP,
   TIKTOK_SFP_RATE,
   type TikTokOptions,
 } from "../lib/pricing";
@@ -24,6 +25,7 @@ export function TikTokCalculator() {
   const [price, setPrice] = useState("");
   const [target, setTarget] = useState("1.20");
   const [sfp, setSfp] = useState(true);
+  const [newSellerExemption, setNewSellerExemption] = useState(false);
   const [extraPercent, setExtraPercent] = useState("");
   const [extraFixed, setExtraFixed] = useState("");
 
@@ -34,10 +36,11 @@ export function TikTokCalculator() {
   const options: TikTokOptions = useMemo(
     () => ({
       sfp,
+      newSellerExemption,
       extraRate: (parseNumber(extraPercent) ?? 0) / 100,
       extraFixed: parseNumber(extraFixed) ?? 0,
     }),
-    [sfp, extraPercent, extraFixed],
+    [sfp, newSellerExemption, extraPercent, extraFixed],
   );
 
   const result = useMemo(() => {
@@ -71,13 +74,19 @@ export function TikTokCalculator() {
     );
     if (sfp) {
       rows.push({
-        label: `Programa de Frete (${formatPercent(TIKTOK_SFP_RATE)})`,
+        label: fee.sfpCapped
+          ? `Programa de Frete Grátis (teto de ${formatCurrency(TIKTOK_SFP_CAP)})`
+          : `Programa de Frete Grátis (${formatPercent(TIKTOK_SFP_RATE)})`,
         value: formatCurrency(fee.sfp),
       });
       detail.push(
-        `SFP = ${formatPercent(TIKTOK_SFP_RATE)} de ${formatCurrency(
-          result.price,
-        )} = ${formatCurrency(fee.sfp)}`,
+        fee.sfpCapped
+          ? `SFP = mín(${formatPercent(TIKTOK_SFP_RATE)} de ${formatCurrency(
+              result.price,
+            )}, ${formatCurrency(TIKTOK_SFP_CAP)}) = ${formatCurrency(fee.sfp)}`
+          : `SFP = ${formatPercent(TIKTOK_SFP_RATE)} de ${formatCurrency(
+              result.price,
+            )} = ${formatCurrency(fee.sfp)}`,
       );
     }
     if (hasExtra) {
@@ -107,8 +116,11 @@ export function TikTokCalculator() {
   const extraRate = options.extraRate;
   const extraFixedLabel =
     options.extraFixed !== 0 ? ` + ${options.extraFixed.toFixed(2)}` : "";
-  const divisorA = 1 - 0.1 - sfpRate - extraRate;
-  const divisorB = 1 - 0.06 - sfpRate - extraRate;
+  const rateA = newSellerExemption ? 0 : 0.1;
+  const rateB = newSellerExemption ? 0 : 0.06;
+  const divisorA = 1 - rateA - sfpRate - extraRate;
+  const divisorB = 1 - rateB - sfpRate - extraRate;
+  const divisorBCapped = 1 - rateB - extraRate;
 
   return (
     <div>
@@ -131,7 +143,10 @@ export function TikTokCalculator() {
               />
             </Field>
 
-            <Field label="Preço de venda sugerido">
+            <Field
+              label="Preço de venda sugerido"
+              hint="Preço após descontos concedidos pelo vendedor."
+            >
               <TextField
                 value={price}
                 onChange={setPrice}
@@ -153,15 +168,35 @@ export function TikTokCalculator() {
               />
             </Field>
 
-            <label className="flex items-center gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                checked={sfp}
-                onChange={(event) => setSfp(event.target.checked)}
-                className="h-4 w-4 accent-current"
-              />
-              Inscrito no Programa de Frete (SFP): +6% sobre o preço
-            </label>
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={sfp}
+                  onChange={(event) => setSfp(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-current"
+                />
+                <span>
+                  Inscrito no Programa de Frete Grátis (SFP): +6% (teto de R$
+                  50,00/item)
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={newSellerExemption}
+                  onChange={(event) =>
+                    setNewSellerExemption(event.target.checked)
+                  }
+                  className="mt-0.5 h-4 w-4 accent-current"
+                />
+                <span>
+                  Isenção para novos vendedores: 0% de comissão (60 dias, até R$
+                  17.000 em vendas; mantém taxa fixa)
+                </span>
+              </label>
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
@@ -202,9 +237,18 @@ export function TikTokCalculator() {
             <div className="rounded-md border border-border bg-surface p-3 text-xs text-muted-foreground">
               <p className="font-medium text-foreground">Tarifas e fórmula</p>
               <ul className="mt-1 space-y-0.5">
-                <li>Abaixo de R$ 50: 10% + R$ 4,00</li>
-                <li>R$ 50 ou mais: 6% + R$ 6,00</li>
-                <li>Programa de Frete (se inscrito): +6%</li>
+                <li>
+                  Abaixo de R$ 50: {newSellerExemption ? "0% (isenção)" : "10%"}{" "}
+                  + R$ 4,00
+                </li>
+                <li>
+                  R$ 50 ou mais: {newSellerExemption ? "0% (isenção)" : "6%"} +
+                  R$ 6,00
+                </li>
+                <li>
+                  Programa de Frete Grátis (se inscrito): +6% (teto de R$
+                  50,00/item)
+                </li>
               </ul>
               <ul className="mt-2 space-y-0.5 font-mono">
                 <li>
@@ -212,9 +256,16 @@ export function TikTokCalculator() {
                   {extraFixedLabel}) / {divisorA.toFixed(2)}
                 </li>
                 <li>
-                  V ≥ 50: V = (C × {targetValue.toFixed(2)} + 6
-                  {extraFixedLabel}) / {divisorB.toFixed(2)}
+                  {sfp ? "50 ≤ V ≤ 833,33" : "V ≥ 50"}: V = (C ×{" "}
+                  {targetValue.toFixed(2)} + 6{extraFixedLabel}) /{" "}
+                  {divisorB.toFixed(2)}
                 </li>
+                {sfp ? (
+                  <li>
+                    V &gt; 833,33: V = (C × {targetValue.toFixed(2)} + 6 + 50
+                    {extraFixedLabel}) / {divisorBCapped.toFixed(2)}
+                  </li>
+                ) : null}
               </ul>
             </div>
 
@@ -225,6 +276,7 @@ export function TikTokCalculator() {
                 setPrice("");
                 setTarget("1.20");
                 setSfp(true);
+                setNewSellerExemption(false);
                 setExtraPercent("");
                 setExtraFixed("");
               }}

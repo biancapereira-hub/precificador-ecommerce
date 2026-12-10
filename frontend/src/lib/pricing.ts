@@ -256,10 +256,15 @@ export function shopeeResult(cost: number, price: number): ShopeeResult {
 }
 
 // =========================== TIKTOK SHOP ===========================
-// Comissão: abaixo de R$ 50 = 10% + R$ 4,00; R$ 50 ou mais = 6% + R$ 6,00.
-// Programa de Frete (SFP), se inscrito: +6% sobre o preço de venda.
+// Regras vigentes a partir de 15 de julho de 2026:
+// Comissão (base = preço após descontos do vendedor):
+//   abaixo de R$ 50 = 10% + R$ 4,00; R$ 50 ou mais = 6% + R$ 6,00.
+// Isenção para novos vendedores (60 dias, até R$ 17.000 em vendas): 0% de comissão (mantém taxa fixa).
+// Programa de Frete Grátis (SFP), se inscrito: +6% sobre o preço, com teto de R$ 50,00 por item.
 
 export const TIKTOK_SFP_RATE = 0.06;
+export const TIKTOK_SFP_CAP = 50.0;
+export const TIKTOK_SFP_CAP_PRICE = TIKTOK_SFP_CAP / TIKTOK_SFP_RATE;
 
 const TIKTOK_BANDS = [
   { rate: 0.1, fixed: 4.0, min: 0, max: 50 },
@@ -268,6 +273,7 @@ const TIKTOK_BANDS = [
 
 export type TikTokOptions = {
   sfp: boolean;
+  newSellerExemption?: boolean;
   extraRate: number;
   extraFixed: number;
 };
@@ -277,20 +283,25 @@ export type TikTokFee = {
   commissionFixed: number;
   commission: number;
   sfp: number;
+  sfpCapped: boolean;
   extra: number;
   total: number;
 };
 
 export function tiktokFee(price: number, options: TikTokOptions): TikTokFee {
   const band = price < 50 ? TIKTOK_BANDS[0] : TIKTOK_BANDS[1];
-  const commission = price * band.rate + band.fixed;
-  const sfp = options.sfp ? price * TIKTOK_SFP_RATE : 0;
+  const commissionRate = options.newSellerExemption ? 0 : band.rate;
+  const commission = price * commissionRate + band.fixed;
+  const rawSfp = options.sfp ? price * TIKTOK_SFP_RATE : 0;
+  const sfpCapped = options.sfp && rawSfp > TIKTOK_SFP_CAP;
+  const sfp = sfpCapped ? TIKTOK_SFP_CAP : rawSfp;
   const extra = price * options.extraRate + options.extraFixed;
   return {
-    commissionRate: band.rate,
+    commissionRate,
     commissionFixed: band.fixed,
     commission,
     sfp,
+    sfpCapped,
     extra,
     total: commission + sfp + extra,
   };
@@ -474,8 +485,9 @@ export function suggestShopeePrice(
   return null;
 }
 
-// V = (C * alvo + fixo + extrasFixos) / (1 - comissão% - SFP% - extras%),
-// testando primeiro a faixa abaixo de R$ 50 e depois a de R$ 50 ou mais.
+// V = (C * alvo + fixo + sfpFixo + extrasFixos) / (1 - comissão% - SFP% - extras%),
+// testando a faixa abaixo de R$ 50, depois R$ 50+ com SFP percentual,
+// e por fim R$ 50+ com SFP no teto de R$ 50,00 (acima de R$ 833,33).
 export function suggestTikTokPrice(
   cost: number,
   options: TikTokOptions,
@@ -483,13 +495,40 @@ export function suggestTikTokPrice(
 ): number | null {
   if (!Number.isFinite(cost) || cost <= 0) return null;
   const sfpRate = options.sfp ? TIKTOK_SFP_RATE : 0;
-  for (const band of TIKTOK_BANDS) {
-    const divisor = 1 - band.rate - sfpRate - options.extraRate;
-    if (divisor <= 0) return null;
+  const bandBelow50 = TIKTOK_BANDS[0];
+  const rateBelow50 = options.newSellerExemption ? 0 : bandBelow50.rate;
+  const divisorBelow50 = 1 - rateBelow50 - sfpRate - options.extraRate;
+  if (divisorBelow50 > 0) {
     const price =
-      (target * cost + band.fixed + options.extraFixed) / divisor;
-    if (price < band.max) return roundUpCents(Math.max(price, band.min));
+      (target * cost + bandBelow50.fixed + options.extraFixed) / divisorBelow50;
+    const rounded = roundUpCents(Math.max(price, bandBelow50.min));
+    if (rounded < bandBelow50.max) return rounded;
   }
+
+  const bandAbove50 = TIKTOK_BANDS[1];
+  const rateAbove50 = options.newSellerExemption ? 0 : bandAbove50.rate;
+  const divisorAbove50 = 1 - rateAbove50 - sfpRate - options.extraRate;
+  if (divisorAbove50 > 0) {
+    const price =
+      (target * cost + bandAbove50.fixed + options.extraFixed) / divisorAbove50;
+    const rounded = roundUpCents(Math.max(price, bandAbove50.min));
+    if (!options.sfp || rounded * TIKTOK_SFP_RATE <= TIKTOK_SFP_CAP) {
+      return rounded;
+    }
+  }
+
+  if (options.sfp) {
+    const divisorCapped = 1 - rateAbove50 - options.extraRate;
+    if (divisorCapped <= 0) return null;
+    const price =
+      (target * cost +
+        bandAbove50.fixed +
+        TIKTOK_SFP_CAP +
+        options.extraFixed) /
+      divisorCapped;
+    return roundUpCents(Math.max(price, TIKTOK_SFP_CAP_PRICE));
+  }
+
   return null;
 }
 
